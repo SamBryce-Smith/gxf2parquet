@@ -7,7 +7,7 @@ and makes performance comparable between commits.
 | Stage | Content | Status |
 |---|---|---|
 | 1 | Benchmark harness and v0.1.1 baselines | Merged ([#37](https://github.com/SamBryce-Smith/gxf2parquet/pull/37)) |
-| 2 | pyranges1 upgrade, threads, clean-up | In progress |
+| 2 | pyranges1 upgrade, threads, clean-up | In review |
 | 3 | Tests and fixtures per GTF source | Planned |
 | 4 | Raw attribute column for exact round trips | Planned; pauses for a decision |
 | 5 | Region overlap mode | Planned; breaking change |
@@ -55,6 +55,20 @@ pyranges1 1.5.3 does not reproduce the attribute column exactly. Measured on the
 - Only repeated `tag` values are split again on output. Some RefSeq values contain commas, so
   their joined values cannot be split reliably.
 - `#` header lines are dropped. The round-trip guarantee does not cover them.
+
+**Speed.** `read_gtf` in 1.5.3 is not faster for this package. Keeping repeated attributes
+(`duplicate_attr=True`) uses a pure-Python parser. On the benchmark subset (466,179 rows, one
+thread):
+
+| Step | Time |
+|---|---|
+| Split the file into columns (pyarrow) | 0.5 s |
+| `read_gtf`, last repeated value only (compiled parser) | 2.0 s |
+| `read_gtf`, all repeated values (used here) | 14.5 s |
+| Set dtypes and write Parquet | 0.8 s |
+
+A compiled parser that keeps repeated values, in gtfreader or here, could therefore make `build`
+several times faster.
 
 ## Stage 1: benchmark harness
 

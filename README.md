@@ -158,7 +158,7 @@ The CLI uses **one thread by default**. Pass `-t` / `--threads` to `build` or `q
 gxf2parquet build gencode.v47.annotation.gtf.gz gencode.parquet --threads 4
 ```
 
-This speeds up splitting the text file into columns, and reading and writing Parquet. Parsing the attribute column, usually the slowest part of `build`, always uses one thread.
+Do not expect much from it: on a 466,000-row GENCODE subset, 4 threads were no faster than 1 beyond the variation between runs. Threads help with splitting the text file into columns and with reading and writing Parquet, but `build` spends most of its time parsing the attribute column, which always uses one thread.
 
 The Python functions leave the thread count alone, so pyarrow uses every core unless you limit it for the whole process:
 
@@ -210,7 +210,7 @@ The choice is recorded in the file, so `gxf2parquet` returns the same results fo
 
 ## Benchmarks
 
-On a 466,000-row GENCODE subset, v0.1.1 answers attribute and region queries in about 0.8-4 s, compared with 15-18 s for plain pyranges1 reading the GTF each time. For a single small region, tabix is much faster still (about 0.01 s), but it cannot filter by attributes such as gene type or gene ID.
+On a 466,000-row GENCODE subset, attribute and region queries take about 1-3 s, compared with 15-17 s for plain pyranges1 reading the GTF each time. For a single small region, tabix is much faster still (about 0.01 s), but it cannot filter by attributes such as gene type or gene ID.
 
 See [benchmarks/README.md](benchmarks/README.md) for the method and how to run it, and [benchmarks/results/summary.tsv](benchmarks/results/summary.tsv) for the results.
 
