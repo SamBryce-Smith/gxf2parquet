@@ -1,0 +1,22 @@
+# System tools for the benchmarks only. The sync task installs gxf2parquet from ../src in
+# editable mode, so the current source is always what gets timed, with the dependency
+# versions pinned in the repository's uv.lock.
+[workspace]
+name = "gxf2parquet-benchmarks"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64"]
+
+[dependencies]
+coreutils = "*"
+curl = "*"
+gawk = "*"
+gzip = "*"
+htslib = "*"
+time = "*"
+util-linux = "*"
+uv = "*"
+
+[tasks]
+sync = { cmd = "uv sync --quiet --locked", cwd = ".." }
+fetch = { cmd = "uv run --no-sync python benchmarks/fetch_data.py", cwd = "..", depends-on = ["sync"] }
+bench = { cmd = "uv run --no-sync python benchmarks/bench.py", cwd = "..", depends-on = ["sync"] }

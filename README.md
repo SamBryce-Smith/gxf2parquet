@@ -181,85 +181,9 @@ This ensures compatibility with both the GTF standard and PyRanges conventions.
 
 ## Benchmarks
 
-The benchmark below compares read performance and memory usage between GTF and Parquet formats.
+On a 466,000-row GENCODE subset, v0.1.1 answers attribute and region queries in about 0.8-4 s, compared with 15-18 s for plain pyranges1 reading the GTF each time. For a single small region, tabix is much faster still (about 0.01 s), but it cannot filter by attributes such as gene type or gene ID.
 
-Note(SBS): I'm not fully satisfied with the benchmarking workflow as presented here, it is likely to change significantly. Take the figures with a pinch of salt. At the moment, comparisons are deliberately kept 'biased' by comparing to the naive pyranges1 workflow. More appropriate benchmarks would include comparing against other competitors with comparable functionality e.g. tabix, GFFx, gffutils, polars-bio, gff2parquet (UriNeli) etc.).
-
-### Example: GENCODE v40 chr2 & chr20-22 Subset
-
-**Results** (435,497 rows, 25 columns):
-
-```
-Benchmarking: gencode.v40.chr2s.annotation.sorted.gtf
-Runs per benchmark: 3
-============================================================
-
-Converting GTF to Parquet...
-Conversion time: 6.46s
-
-Converting GTF to Parquet (partitioned by Chromosome, Feature)...
-Conversion time (partitioned): 5.93s
-
-============================================================
-FILE SIZE COMPARISON
-============================================================
-GTF file:              189.99 MB
-Parquet file:          5.22 MB
-Parquet (partitioned): 8.49 MB
-Compression ratio:     2.7%
-
-============================================================
-FULL READ TIME COMPARISON
-============================================================
-GTF read time (pyranges):  13.962s
-GTF peak memory:           614.87 MB
-Parquet read time:         0.262s
-Parquet peak memory:       60.95 MB
-Speedup (time):            53.3x
-Memory reduction (peak):   90.1%
-
-============================================================
-IN-MEMORY SIZE COMPARISON
-============================================================
-GTF DataFrame memory:     458.95 MB
-Parquet DataFrame memory: 287.09 MB
-
-============================================================
-FILTERED READ COMPARISON (chr2, gene)
-============================================================
-Naive approach (GTF + pandas filter):  14.415s
-Naive peak memory:                      614.87 MB
-Parquet filtered read:                  0.017s
-Parquet peak memory:                    610.07 KB
-Speedup (time):                         835.5x
-Memory reduction (peak):                99.9%
-
-Filtered rows:         4,267
-Filtered memory:       594.93 KB
-Memory reduction:      99.8%
-
-============================================================
-REGION QUERY COMPARISON (chr2:30000-500000, +)
-============================================================
-Naive approach (GTF + gr.loci):  14.676s
-Naive peak memory:               614.87 MB
-Parquet region query:            0.016s
-Parquet peak memory:             36.33 KB
-Speedup (time):                  940.0x
-Memory reduction (peak):         100.0%
-
-Region query rows:     212
-Region query memory:   30.70 KB
-Memory reduction:      100.0%
-
-============================================================
-SUMMARY
-============================================================
-Rows in dataset:       435,497
-Columns:               25
-File size reduction:   97.3%
-Read speedup:          53.3x
-```
+See [benchmarks/README.md](benchmarks/README.md) for the method and how to run it, and [benchmarks/results/summary.tsv](benchmarks/results/summary.tsv) for the results.
 
 [↑ Back to contents](#contents)
 
@@ -316,21 +240,13 @@ uv run pytest tests/test_convert.py::TestRoundtrip::test_roundtrip
 
 ### Benchmarking
 
+Requires Linux and [pixi](https://pixi.sh). From `benchmarks/`:
+
 ```bash
-# Create a smaller subset of multiple chromosomes for testing
-grep 'chr2' gencode.v40.annotation.sorted.gtf > gencode.v40.chr2s.annotation.sorted.gtf
-
-# Run benchmark with filtered reads
-uv run benchmarks/benchmark.py gencode.v40.chr2s.annotation.sorted.gtf --filter-chrom chr2
-
-# Run benchmark with region query (e.g., chr2:30000-500000 on + strand)
-uv run benchmarks/benchmark.py gencode.v40.chr2s.annotation.sorted.gtf \
-    --filter-chrom chr2 \
-    --region-chrom chr2 \
-    --region-start 30000 \
-    --region-end 500000 \
-    --region-strand +
+pixi run bench --label "what changed"
 ```
+
+See [benchmarks/README.md](benchmarks/README.md) for the data, scenarios and options.
 
 [↑ Back to contents](#contents)
 
