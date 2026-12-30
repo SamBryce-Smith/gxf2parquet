@@ -38,16 +38,17 @@ GENE_IDS_FILE = BENCH_DIR / "gene_ids.txt"
 # 1 Mb with about 50 genes, present in both datasets.
 REGION = "chr21:33000000-34000000"
 
-_QUERY = ["gxf2parquet", "query", "{parquet}"]
-_PYRANGES = ["python", "{benchdir}/baseline_pyranges.py", "{gtf}"]
+_THREADS = ["--threads", "{threads}"]
+_QUERY = ["gxf2parquet", "query", "{parquet}", *_THREADS]
+_PYRANGES = ["python", "{benchdir}/baseline_pyranges.py", "{gtf}", *_THREADS]
 
 # Placeholders are filled in per run; the results keep them unfilled so that rows
 # are comparable between machines. {gene_ids} expands to one argument per ID.
 SCENARIOS: dict[str, list[str]] = {
-    "build": ["gxf2parquet", "build", "{gtf}", "{outdir}/out.parquet"],
+    "build": ["gxf2parquet", "build", "{gtf}", "{outdir}/out.parquet", *_THREADS],
     "build_partitioned": [
         *["gxf2parquet", "build", "{gtf}", "{outdir}/out"],
-        *["--partition-cols", "Chromosome", "Feature"],
+        *["--partition-cols", "Chromosome", "Feature", *_THREADS],
     ],
     "export_gtf": [*_QUERY, "--output", "{outdir}/out.gtf"],
     "query_region": [*_QUERY, "--region", REGION, "--output", "{outdir}/out.gtf"],

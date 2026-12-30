@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import pyarrow.parquet as pq
 import pyranges1 as pr
 
 from .filters import build_filters
+from .read import read_gxf_parquet
 
 
 def query_gxf_parquet(
@@ -34,7 +34,8 @@ def query_gxf_parquet(
         filters: List of pyarrow-compatible filter tuples
             ``(column, operator, value)`` where *operator* uses pyarrow syntax
             (``'=='``, ``'!='``, ``'>'``, ``'<'``, ``'>='``, ``'<='``, ``'in'``,
-            ``'not in'``). Multiple filters are AND-combined.
+            ``'not in'``). Multiple filters are AND-combined. ``Start`` values are
+            1-based, however the file stores them.
         columns: Restrict output to these columns. ``None`` reads all columns.
         as_pyranges: If ``True`` (default), return a PyRanges object with 0-based
             coordinates. If ``False``, return a DataFrame with 1-based coordinates.
@@ -42,19 +43,9 @@ def query_gxf_parquet(
     Returns:
         PyRanges (0-based) or DataFrame (1-based).
     """
-    parquet_path = Path(parquet_path)
-
-    combined = build_filters(regions=regions, strand=strand, extra_filters=filters)
-    table = pq.read_table(
-        str(parquet_path),
+    return read_gxf_parquet(
+        parquet_path,
         columns=columns,
-        filters=combined,
+        filters=build_filters(regions=regions, strand=strand, extra_filters=filters),
+        as_pyranges=as_pyranges,
     )
-    df = table.to_pandas()
-
-    if as_pyranges:
-        out = df.copy()
-        out["Start"] = out["Start"] - 1
-        return pr.PyRanges(out)
-
-    return df

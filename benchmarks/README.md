@@ -90,7 +90,8 @@ scenario and invocation.
 - **Compare rows only from the same machine**, and use `--label` for cloud or CI runs.
 - Commit code first: rows from uncommitted changes are marked `dirty`. Commit only
   results worth keeping.
-- `threads` is empty for commands that take no thread count. `cpu_list` shows the CPUs
+- `threads` is empty for commands that take no thread count, including all v0.1.1 rows.
+  `cpu_list` shows the CPUs
   used if the run was pinned with `--cpu-list`.
 - For commands with several processes, peak memory is that of the largest process, not
   the total. Threads are fully counted.

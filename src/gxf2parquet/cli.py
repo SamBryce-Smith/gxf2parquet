@@ -3,14 +3,27 @@
 import argparse
 import sys
 import warnings
+from importlib.metadata import version
 from pathlib import Path
 
-from .convert import detect_format, gff_to_parquet, gtf_to_parquet
+import pyranges1 as pr
+
+from .convert import (
+    detect_format,
+    gff_to_parquet,
+    gtf_to_parquet,
+    write_gxf_parquet,
+)
 from .filters import parse_filter, parse_strand
 from .query import query_gxf_parquet
-from .read import read_source_format
+from .read import is_zero_based, read_source_format
 from .schema import get_preset
-from .write import CORE_BED_COLUMNS, CORE_GXF_COLUMNS, detect_output_format
+from .write import (
+    CORE_BED_COLUMNS,
+    CORE_GXF_COLUMNS,
+    detect_output_format,
+    write_text,
+)
 
 
 def _cmd_build(args: argparse.Namespace) -> int:
@@ -27,23 +40,16 @@ def _cmd_build(args: argparse.Namespace) -> int:
 
     preset = get_preset(args.preset)
 
+    convert = gtf_to_parquet if fmt == "gtf" else gff_to_parquet
     try:
-        if fmt == "gtf":
-            gtf_to_parquet(
-                args.input,
-                args.output,
-                preset=preset,
-                partition_cols=args.partition_cols,
-                compression=args.compression,
-            )
-        else:
-            gff_to_parquet(
-                args.input,
-                args.output,
-                preset=preset,
-                partition_cols=args.partition_cols,
-                compression=args.compression,
-            )
+        convert(
+            args.input,
+            args.output,
+            preset=preset,
+            partition_cols=args.partition_cols,
+            compression=args.compression,
+            zero_based=args.zero_based,
+        )
         print(f"Converted {args.input} -> {args.output}")
         return 0
     except Exception as e:
@@ -129,9 +135,9 @@ def _cmd_query(args: argparse.Namespace) -> int:
     if args.columns and required:
         read_columns = list(dict.fromkeys([*required, *args.columns]))
 
-    # tsv/csv want a plain DataFrame (1-based coordinates as stored); everything else
-    # works from a PyRanges (0-based).
-    as_pyranges = fmt not in ("tsv", "csv")
+    # The text annotation writers need a PyRanges (0-based); everything else works from
+    # a plain DataFrame (1-based).
+    as_pyranges = fmt in ("gtf", "gff3", "bed")
 
     try:
         result = query_gxf_parquet(
@@ -148,24 +154,12 @@ def _cmd_query(args: argparse.Namespace) -> int:
 
     try:
         if fmt == "gtf":
-            content = result.to_gtf()
-            if output is None:
-                sys.stdout.write(content)
-            else:
-                output.write_text(content)
+            write_text(result.to_gtf(), output)
         elif fmt == "gff3":
-            content = "##gff-version 3\n" + result.to_gff3()
-            if output is None:
-                sys.stdout.write(content)
-            else:
-                output.write_text(content)
+            write_text("##gff-version 3\n" + result.to_gff3(), output)
         elif fmt == "bed":
             # keep=True retains non-standard columns as extra fields past the standard 6.
-            content = result.to_bed(keep=True)
-            if output is None:
-                sys.stdout.write(content)
-            else:
-                output.write_text(content)
+            write_text(result.to_bed(keep=True), output)
         elif fmt in ("tsv", "csv"):
             df = result
             if args.xsv_zero_based:
@@ -182,13 +176,7 @@ def _cmd_query(args: argparse.Namespace) -> int:
                     "Error: --output is required for parquet format.", file=sys.stderr
                 )
                 return 1
-            import pandas as pd
-            import pyarrow as pa
-            import pyarrow.parquet as pq
-
-            df = pd.DataFrame(result).copy()
-            df["Start"] = df["Start"] + 1  # 0-based PyRanges → 1-based for storage
-            missing_core = set(CORE_GXF_COLUMNS) - set(df.columns)
+            missing_core = set(CORE_GXF_COLUMNS) - set(result.columns)
             if missing_core:
                 warnings.warn(
                     f"Writing Parquet output without the following core GTF columns: "
@@ -197,11 +185,16 @@ def _cmd_query(args: argparse.Namespace) -> int:
                     UserWarning,
                     stacklevel=2,
                 )
-            table = pa.Table.from_pandas(df, preserve_index=False)
-            pq.write_table(
-                table,
-                str(output),
-                compression=args.compression if args.compression != "none" else None,
+            # Keep the coordinate base of the input file.
+            zero_based = is_zero_based(args.input)
+            if zero_based and "Start" in result.columns:
+                result["Start"] = result["Start"] - 1
+            write_gxf_parquet(
+                result,
+                output,
+                source_format=read_source_format(args.input),
+                zero_based=zero_based,
+                compression=args.compression,
             )
         else:
             print(f"Error: Unknown output format {fmt!r}.", file=sys.stderr)
@@ -213,6 +206,13 @@ def _cmd_query(args: argparse.Namespace) -> int:
     return 0
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     """Main entry point for the CLI."""
     parser = argparse.ArgumentParser(
@@ -220,11 +220,30 @@ def main(argv: list[str] | None = None) -> int:
         description="Convert and query GFF/GTF annotation files in Parquet format.",
     )
 
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {version('gxf2parquet')}"
+    )
+
+    # Options shared by all subcommands.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "-t",
+        "--threads",
+        type=_positive_int,
+        default=1,
+        metavar="N",
+        help=(
+            "Threads for parsing text files and for reading and writing Parquet "
+            "(default: 1). Parsing the attribute column always uses one."
+        ),
+    )
+
     subparsers = parser.add_subparsers(dest="subcommand")
 
     # --- build subcommand ---
     build_parser = subparsers.add_parser(
         "build",
+        parents=[common],
         help="Convert a GTF/GFF3 file to Parquet format.",
         description=(
             "Convert a GTF/GFF3 annotation file to Parquet format. "
@@ -278,9 +297,20 @@ examples:
         help="Schema preset for categorical columns (default: gencode)",
     )
 
+    build_parser.add_argument(
+        "--zero-based",
+        action="store_true",
+        help=(
+            "Store 0-based, half-open coordinates, for reading the file directly with "
+            "pyranges1.read_parquet (default: 1-based, as in GTF/GFF3). gxf2parquet "
+            "reads both correctly."
+        ),
+    )
+
     # --- query subcommand ---
     query_parser = subparsers.add_parser(
         "query",
+        parents=[common],
         help="Query a Parquet annotation file.",
         description=(
             "Query a GXF (GTF/GFF) Parquet file by region, strand, or column filters "
@@ -294,24 +324,24 @@ examples:
 
   # Region query with strand, keep a couple of attribute columns, write to GTF file.
   # Core GTF columns are always included; --columns filters attributes only.
-  gff2parquet query gencode.parquet \\
+  gxf2parquet query gencode.parquet \\
       --region chr1:11869-14409 --strand plus \\
       --columns gene_name transcript_id \\
       --output chr1_region.gtf
 
   # BED output — standard 6 columns plus gene_name as an extra field
-  gff2parquet query gencode.parquet \\
+  gxf2parquet query gencode.parquet \\
       --region chr1:11869-14409 --strand plus \\
       --columns gene_name --output chr1_region.bed
 
   # TSV output with a header row (1-based coords; add --xsv-zero-based for BED-like)
-  gff2parquet query gencode.parquet \\
+  gxf2parquet query gencode.parquet \\
       --filter Feature eq transcript \\
       --columns transcript_id gene_id gene_name -of tsv \\
       --output tx2gene.tsv
 
   # Region query selecting non-standard columns — write to Parquet (breaks GTF layout)
-  gff2parquet query gencode.parquet \\
+  gxf2parquet query gencode.parquet \\
       --region chr1:11869-14409 --strand plus \\
       --columns Chromosome Start End Strand Feature gene_name \\
       --output chr1_region.parquet
@@ -421,6 +451,9 @@ examples:
     if args.subcommand is None:
         parser.print_help()
         return 0
+
+    # Sizes pyarrow's thread pools, which otherwise use every core.
+    pr.set_num_threads(args.threads)
 
     if args.subcommand == "build":
         return _cmd_build(args)

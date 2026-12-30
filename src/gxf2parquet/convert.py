@@ -1,5 +1,6 @@
 """GTF/GFF to Parquet conversion."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +12,10 @@ from .schema import BASE_PRESET, SchemaPreset
 
 #: Metadata key used to record the source annotation format.
 METADATA_SOURCE_FORMAT = b"gxf2parquet.source_format"
+
+#: Metadata key recording whether ``Start`` is stored ``0``- or ``1``-based. Files
+#: without it (built before v0.2.0) are 1-based.
+METADATA_COORDINATE_BASE = b"gxf2parquet.coordinate_base"
 
 
 def detect_format(path: Path) -> str:
@@ -40,81 +45,87 @@ def detect_format(path: Path) -> str:
     )
 
 
-def _convert_to_parquet(
+def write_gxf_parquet(
     df: pd.DataFrame,
     parquet_path: str | Path,
     *,
-    preset: SchemaPreset,
+    source_format: str | None = None,
+    zero_based: bool = False,
     partition_cols: list[str] | None = None,
     compression: str = "zstd",
-    source_format: str | None = None,
 ) -> None:
-    """Internal conversion function shared by gtf_to_parquet and gff_to_parquet.
+    """Write annotation rows to Parquet with the package's file-level metadata.
 
     Args:
-        df: DataFrame with pyranges coordinates (0-based, half-open).
-        parquet_path: Path for output Parquet file or directory (if partitioned).
-        preset: Schema preset defining categorical and list columns.
+        df: Rows with ``Start`` already in the base given by ``zero_based``.
+        parquet_path: Output file, or directory if partitioned.
+        source_format: Source annotation format (``'gtf'`` or ``'gff3'``), if known.
+        zero_based: Whether ``Start`` is 0-based rather than 1-based.
         partition_cols: Columns to partition by (e.g., ["Chromosome", "Feature"]).
         compression: Compression codec ('zstd', 'snappy', 'gzip', 'none').
-        source_format: Source annotation format (``'gtf'`` or ``'gff3'``), stored
-            in the Parquet file-level metadata under
-            ``gxf2parquet.source_format``.
     """
-    # Convert pyranges coordinates (0-based, half-open) to GTF/GFF coordinates (1-based, closed)
-    # pyranges Start is 0-based, GTF/GFF is 1-based
-    df["Start"] = df["Start"] + 1
-    # pyranges End is already correct (half-open end equals closed end in 1-based)
-
-    # Apply categorical dtypes to specified columns
-    for col in preset.categorical_columns:
-        if col in df.columns:
-            df[col] = df[col].astype("category")
-
-    # Apply nullable integer dtypes
-    for col in preset.int16_columns:
-        if col in df.columns:
-            df[col] = df[col].astype("Int16")
-    for col in preset.int32_columns:
-        if col in df.columns:
-            df[col] = df[col].astype("Int32")
-    for col in preset.int64_columns:
-        if col in df.columns:
-            df[col] = df[col].astype("Int64")
-
-    # Handle list columns - these are already parsed as lists by pyranges
-    # Just ensure they're properly typed for Arrow
-    # (pyranges stores multi-value attributes as comma-separated strings or lists)
-
-    # Convert to Arrow Table
     table = pa.Table.from_pandas(df, preserve_index=False)
-
-    # Attach file-level metadata (e.g. source format)
+    metadata = {
+        **(table.schema.metadata or {}),
+        METADATA_COORDINATE_BASE: b"0" if zero_based else b"1",
+    }
     if source_format is not None:
-        existing_meta = table.schema.metadata or {}
-        table = table.replace_schema_metadata(
-            {**existing_meta, METADATA_SOURCE_FORMAT: source_format.encode()}
-        )
+        metadata[METADATA_SOURCE_FORMAT] = source_format.encode()
+    table = table.replace_schema_metadata(metadata)
+    codec = compression if compression != "none" else None
 
-    # Write to Parquet
     if partition_cols:
-        # Validate partition columns exist
         missing = [c for c in partition_cols if c not in df.columns]
         if missing:
             raise ValueError(f"Partition columns not found: {missing}")
-
         pq.write_to_dataset(
             table,
             root_path=str(parquet_path),
             partition_cols=partition_cols,
-            compression=compression if compression != "none" else None,
+            compression=codec,
         )
     else:
-        pq.write_table(
-            table,
-            str(parquet_path),
-            compression=compression if compression != "none" else None,
-        )
+        pq.write_table(table, str(parquet_path), compression=codec)
+
+
+def _apply_preset(df: pd.DataFrame, preset: SchemaPreset) -> None:
+    """Cast the preset's columns in place, skipping those that are absent."""
+    for columns, dtype in (
+        (preset.categorical_columns, "category"),
+        (preset.int16_columns, "Int16"),
+        (preset.int32_columns, "Int32"),
+        (preset.int64_columns, "Int64"),
+    ):
+        for col in columns:
+            if col in df.columns:
+                df[col] = df[col].astype(dtype)
+
+
+def _build(
+    read: Callable[[], pr.PyRanges],
+    parquet_path: str | Path,
+    *,
+    source_format: str,
+    preset: SchemaPreset,
+    partition_cols: list[str] | None,
+    compression: str,
+    zero_based: bool,
+) -> None:
+    """Shared implementation of gtf_to_parquet and gff_to_parquet."""
+    # pyranges1 returns a DataFrame subclass with 0-based, half-open coordinates.
+    # GTF/GFF are 1-based and closed, so End is already the same number.
+    df = pd.DataFrame(read())
+    if not zero_based:
+        df["Start"] = df["Start"] + 1
+    _apply_preset(df, preset)
+    write_gxf_parquet(
+        df,
+        parquet_path,
+        source_format=source_format,
+        zero_based=zero_based,
+        partition_cols=partition_cols,
+        compression=compression,
+    )
 
 
 def gtf_to_parquet(
@@ -124,29 +135,29 @@ def gtf_to_parquet(
     preset: SchemaPreset = BASE_PRESET,
     partition_cols: list[str] | None = None,
     compression: str = "zstd",
+    zero_based: bool = False,
 ) -> None:
     """Convert a GTF file to Parquet format.
 
     Args:
         gtf_path: Path to input GTF file (may be gzipped).
         parquet_path: Path for output Parquet file or directory (if partitioned).
-        preset: Schema preset defining categorical and list columns.
-            Defaults to BASE_PRESET.
+        preset: Schema preset defining column dtypes. Defaults to BASE_PRESET.
         partition_cols: Columns to partition by (e.g., ["Chromosome", "Feature"]).
             If provided, output will be a directory with Hive-style partitioning.
         compression: Compression codec ('zstd', 'snappy', 'gzip', 'none').
+        zero_based: Store 0-based, half-open coordinates, as expected by
+            ``pyranges1.read_parquet``. The default is 1-based, as in GTF. The choice
+            is recorded in the file, so this package reads both correctly.
     """
-    # Parse GTF using pyranges (pyranges1 returns a DataFrame subclass)
-    gr = pr.read_gtf(str(gtf_path), duplicate_attr=True)
-    df = pd.DataFrame(gr)
-
-    _convert_to_parquet(
-        df,
+    _build(
+        lambda: pr.read_gtf(str(gtf_path), duplicate_attr=True),
         parquet_path,
+        source_format="gtf",
         preset=preset,
         partition_cols=partition_cols,
         compression=compression,
-        source_format="gtf",
+        zero_based=zero_based,
     )
 
 
@@ -157,27 +168,27 @@ def gff_to_parquet(
     preset: SchemaPreset = BASE_PRESET,
     partition_cols: list[str] | None = None,
     compression: str = "zstd",
+    zero_based: bool = False,
 ) -> None:
     """Convert a GFF3 file to Parquet format.
 
     Args:
         gff_path: Path to input GFF3 file (may be gzipped).
         parquet_path: Path for output Parquet file or directory (if partitioned).
-        preset: Schema preset defining categorical and list columns.
-            Defaults to BASE_PRESET.
+        preset: Schema preset defining column dtypes. Defaults to BASE_PRESET.
         partition_cols: Columns to partition by (e.g., ["Chromosome", "Feature"]).
             If provided, output will be a directory with Hive-style partitioning.
         compression: Compression codec ('zstd', 'snappy', 'gzip', 'none').
+        zero_based: Store 0-based, half-open coordinates, as expected by
+            ``pyranges1.read_parquet``. The default is 1-based, as in GFF3. The choice
+            is recorded in the file, so this package reads both correctly.
     """
-    # Parse GFF3 using pyranges (pyranges1 returns a DataFrame subclass)
-    gr = pr.read_gff3(str(gff_path))
-    df = pd.DataFrame(gr)
-
-    _convert_to_parquet(
-        df,
+    _build(
+        lambda: pr.read_gff3(str(gff_path)),
         parquet_path,
+        source_format="gff3",
         preset=preset,
         partition_cols=partition_cols,
         compression=compression,
-        source_format="gff3",
+        zero_based=zero_based,
     )

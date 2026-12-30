@@ -128,14 +128,14 @@ gtf_to_parquet(
 )
 
 # Read as PyRanges object (default, 0-based coordinates) with predicate pushdown
-gr = read_gtf_parquet(
+gr = read_gxf_parquet(
     "gencode.parquet",
     columns=["Chromosome", "Start", "End", "gene_name", "gene_type"],
     filters=[("Chromosome", "==", "chr1"), ("Feature", "==", "gene")],
 )
 
 # Region query with strand — combines coordinate range and column filters
-gr = read_gtf_parquet(
+gr = read_gxf_parquet(
     "gencode.parquet",
     columns=["Chromosome", "Start", "End", "Strand", "Feature", "gene_name"],
     filters=[
@@ -146,8 +146,26 @@ gr = read_gtf_parquet(
     ],
 )
 
-# Read as pandas DataFrame with 1-based coordinates (as stored)
-df = read_gtf_parquet("gencode.parquet", as_pyranges=False)
+# Read as pandas DataFrame with 1-based coordinates
+df = read_gxf_parquet("gencode.parquet", as_pyranges=False)
+```
+
+### Threads
+
+The CLI uses **one thread by default**. Pass `-t` / `--threads` to `build` or `query` to use more:
+
+```bash
+gxf2parquet build gencode.v47.annotation.gtf.gz gencode.parquet --threads 4
+```
+
+Do not expect much from it: on a 466,000-row GENCODE subset, 4 threads were no faster than 1 beyond the variation between runs. Threads help with splitting the text file into columns and with reading and writing Parquet, but `build` spends most of its time parsing the attribute column, which always uses one thread.
+
+The Python functions leave the thread count alone, so pyarrow uses every core unless you limit it for the whole process:
+
+```python
+import pyranges1 as pr
+
+pr.set_num_threads(1)
 ```
 
 [↑ Back to contents](#contents)
@@ -167,13 +185,24 @@ Two presets are available for common GTF sources:
 
 ## Coordinate System
 
-The package stores GTF-native coordinates (1-based, closed intervals) in the Parquet file.
+By default the package stores GTF-native coordinates (1-based, closed intervals) in the Parquet file.
 
 When reading with `read_gxf_parquet()`:
 - **Default behavior** (`as_pyranges=True`): Returns a PyRanges object with 0-based, half-open coordinates (Start coordinate is automatically converted by subtracting 1)
-- **DataFrame mode** (`as_pyranges=False`): Returns a pandas DataFrame with 1-based coordinates as stored in the Parquet file
+- **DataFrame mode** (`as_pyranges=False`): Returns a pandas DataFrame with 1-based coordinates
+- **Filters** on `Start` are always 1-based
 
 This ensures compatibility with both the GTF standard and PyRanges conventions.
+
+### Reading files directly with pyranges1
+
+`pyranges1.read_parquet()` expects 0-based coordinates, so it would misplace every `Start` in a default file by one base. To use it, build the file with `--zero-based` (or `zero_based=True` in Python):
+
+```bash
+gxf2parquet build gencode.v47.annotation.gtf.gz gencode.parquet --zero-based
+```
+
+The choice is recorded in the file, so `gxf2parquet` returns the same results for both kinds.
 
 [↑ Back to contents](#contents)
 
@@ -181,7 +210,7 @@ This ensures compatibility with both the GTF standard and PyRanges conventions.
 
 ## Benchmarks
 
-On a 466,000-row GENCODE subset, v0.1.1 answers attribute and region queries in about 0.8-4 s, compared with 15-18 s for plain pyranges1 reading the GTF each time. For a single small region, tabix is much faster still (about 0.01 s), but it cannot filter by attributes such as gene type or gene ID.
+On a 466,000-row GENCODE subset, attribute and region queries take about 1-3 s, compared with 15-17 s for plain pyranges1 reading the GTF each time. For a single small region, tabix is much faster still (about 0.01 s), but it cannot filter by attributes such as gene type or gene ID.
 
 See [benchmarks/README.md](benchmarks/README.md) for the method and how to run it, and [benchmarks/results/summary.tsv](benchmarks/results/summary.tsv) for the results.
 

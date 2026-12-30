@@ -15,8 +15,10 @@ def main() -> None:
     parser.add_argument("--feature")
     parser.add_argument("--gene-type")
     parser.add_argument("--gene-ids", type=Path, help="file with one gene ID per line")
+    parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args()
 
+    pr.set_num_threads(args.threads)
     gr = pr.read_gtf(args.gtf, duplicate_attr=True)
     if args.region:
         chrom, _, interval = args.region.partition(":")
