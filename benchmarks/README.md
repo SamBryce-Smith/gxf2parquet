@@ -5,8 +5,11 @@ pinned, verified data, using GNU `time -v`. Results are appended to TSV files tr
 git so that commits can be compared. For development only; not part of the package.
 
 Linux only. [pixi](https://pixi.sh) supplies the system tools (`pixi.lock` pins them).
-`gxf2parquet` itself comes from the repository's `uv.lock`, so each commit is timed with
-the dependency versions it declares.
+
+`gxf2parquet` is timed from the **current source in `src/`**: `uv sync` installs it in
+editable mode, so changes take effect without reinstalling, including uncommitted ones
+(those rows are marked `dirty`). Its dependencies come from the repository's `uv.lock`, so
+each commit is timed with the versions it declares.
 
 ## Usage
 
@@ -59,7 +62,25 @@ each variant: a file that matches is not created again, and one that differs is 
 | `baseline_pyranges_*` | The same three queries with plain pyranges1, reading the GTF |
 | `baseline_tabix_region` | The same region with tabix |
 
-`gene_ids.txt` is every 27th or 28th gene of the subset, in file order.
+`gene_ids.txt` is a fixed list, so every commit is timed on the same genes. The IDs are
+neither random nor the first 200: they are evenly spaced through the 5,524 genes of the
+subset in file order (every 27th or 28th), so they are spread over all four chromosomes.
+
+`baseline_pyranges_region` filters with a boolean mask on the coordinates, which may not
+be the best way to run a region query in pyranges1. `gr.overlap()` with a one-interval
+PyRanges, or `gr.loci["chr21", start:end]`, are more idiomatic. The choice hardly affects
+this benchmark, because reading the GTF takes nearly all of the time. Measured once with
+pyranges1 1.3.8 on the subset:
+
+| Step | Time | Rows |
+|---|---|---|
+| `read_gtf` | 14.9 s | 466,179 |
+| Boolean mask (used here) | 21 ms | 7,485 (contained) |
+| `gr.loci` | 23 ms | 7,493 (overlapping) |
+| `gr.overlap()` | 59 ms | 7,493 (overlapping) |
+
+It would matter when running many queries on annotations that are already in memory,
+which these scenarios do not cover.
 
 ## Results
 

@@ -181,7 +181,9 @@ This ensures compatibility with both the GTF standard and PyRanges conventions.
 
 ## Benchmarks
 
-Build, export and query performance is tracked against plain pyranges1 and tabix on GENCODE annotations. See [benchmarks/README.md](benchmarks/README.md) for the method and how to run it, and [benchmarks/results/summary.tsv](benchmarks/results/summary.tsv) for the results.
+On a 466,000-row GENCODE subset, v0.1.1 answers attribute and region queries in about 0.8-4 s, compared with 15-18 s for plain pyranges1 reading the GTF each time. For a single small region, tabix is much faster still (about 0.01 s), but it cannot filter by attributes such as gene type or gene ID.
+
+See [benchmarks/README.md](benchmarks/README.md) for the method and how to run it, and [benchmarks/results/summary.tsv](benchmarks/results/summary.tsv) for the results.
 
 [↑ Back to contents](#contents)
 

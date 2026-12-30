@@ -1,5 +1,6 @@
-# System tools for the benchmarks only. gxf2parquet and its Python dependencies come
-# from the repository's uv.lock, so each commit is timed with the versions it declares.
+# System tools for the benchmarks only. The sync task installs gxf2parquet from ../src in
+# editable mode, so the current source is always what gets timed, with the dependency
+# versions pinned in the repository's uv.lock.
 [workspace]
 name = "gxf2parquet-benchmarks"
 channels = ["conda-forge", "bioconda"]
