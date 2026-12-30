@@ -74,6 +74,10 @@ scenario and invocation.
 - For commands with several processes, peak memory is that of the largest process, not
   the total. Threads are fully counted.
 - Checking the data reads it just before timing, so the file cache is usually warm.
+- A run is stopped after `--timeout` seconds and nothing is recorded for its scenario.
+  pyarrow before 25.0.0 can hang while Python exits, after its output is complete
+  ([GH-49942](https://github.com/apache/arrow/issues/49942)). This was seen in
+  `build_partitioned`; run the affected scenario again.
 - GNU time has a resolution of 0.01 s, which is about what the tabix query takes.
 - `query_region` and `baseline_pyranges_region` return features fully inside the region
   (7,485 rows). tabix also returns those that overlap its edges (7,493 rows).

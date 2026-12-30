@@ -11,6 +11,7 @@ import os
 import platform
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -218,13 +219,27 @@ def fill(command: Sequence[str], values: dict[str, str]) -> list[str]:
     return filled
 
 
-def run_logged(command: list[str], log_path: Path, *, keep: Path) -> None:
-    """Run a command, or exit with the end of its log if it fails."""
+def run_logged(
+    command: list[str], log_path: Path, *, keep: Path, timeout: float
+) -> None:
+    """Run a command, or exit with the end of its log if it fails or stalls."""
     with log_path.open("wb") as handle:
         try:
-            code = subprocess.run(command, stdout=handle, stderr=handle).returncode
+            # A new session, so that a timeout stops the timed command as well as
+            # GNU time.
+            process = subprocess.Popen(
+                command, stdout=handle, stderr=handle, start_new_session=True
+            )
         except OSError as error:
             sys.exit(f"[bench] error: cannot run {command[0]}: {error}")
+        try:
+            code: int | str = process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            code = f"none, stopped after {timeout:g} s"
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
     if code != 0:
         tail = log_path.read_text(errors="replace").splitlines()[-30:]
         print("\n".join(tail), file=sys.stderr)
@@ -253,6 +268,7 @@ def benchmark(
             [str(shutil.which("time")), "-v", "-o", str(report), *prefix, *filled],
             run_dir / "command.log",
             keep=run_dir,
+            timeout=args.timeout,
         )
         metrics = parse_time_report(report)
         metrics["output_bytes"] = output_bytes(outdir)
@@ -346,6 +362,13 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, dict[str, list[str]
         metavar="LIST",
         help="pin the command to these CPUs with taskset, e.g. 0 or 0-3",
     )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=900,
+        metavar="SECONDS",
+        help="stop a run that takes longer than this (default: %(default)s)",
+    )
     parser.add_argument("--label", default="", help="free text stored with the results")
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
@@ -394,7 +417,7 @@ def main() -> None:
     if any("{parquet}" in part for command in commands.values() for part in command):
         log("building the Parquet input (not timed)")
         build = ["gxf2parquet", "build", values["gtf"], values["parquet"]]
-        run_logged(build, work_dir / "input.log", keep=work_dir)
+        run_logged(build, work_dir / "input.log", keep=work_dir, timeout=args.timeout)
 
     lines = []
     for name, command in commands.items():
