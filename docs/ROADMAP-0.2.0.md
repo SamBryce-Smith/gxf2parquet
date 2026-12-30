@@ -7,9 +7,9 @@ and makes performance comparable between commits.
 | Stage | Content | Status |
 |---|---|---|
 | 1 | Benchmark harness and v0.1.1 baselines | Merged ([#37](https://github.com/SamBryce-Smith/gxf2parquet/pull/37)) |
-| 2 | pyranges1 upgrade, threads, clean-up | In review |
+| 2 | pyranges1 upgrade, threads, clean-up | Merged ([#38](https://github.com/SamBryce-Smith/gxf2parquet/pull/38)) |
 | 3 | Tests and fixtures per GTF source | Planned |
-| 4 | Raw attribute column for exact round trips | Planned; pauses for a decision |
+| 4 | Raw attribute column for exact round trips, faster parsing of repeats | Parser in review; raw column pauses for a decision |
 | 5 | Region overlap mode | Planned; breaking change |
 | 6 | Release | Planned |
 
@@ -67,8 +67,14 @@ thread):
 | `read_gtf`, all repeated values (used here) | 14.5 s |
 | Set dtypes and write Parquet | 0.8 s |
 
-A compiled parser that keeps repeated values, in gtfreader or here, could therefore make `build`
-several times faster.
+A compiled parser that keeps repeated values makes `build` about four times faster. Until gtfreader
+has one, a temporary reader here makes it about twice as fast; see [upstream-fixes.md](upstream-fixes.md).
+
+**Data loss.** If a value contains `#`, the reader drops the rest of that row's attributes without
+a warning, in GTF and GFF3. This also happens with pyranges1 1.3.8. It affects 4 of 4,742,498 rows
+in the RefSeq GTF (GRCh38 latest) and 8,448 of 4,946,493 in its GFF3, mostly enhancers and silencers.
+Ensembl 113 and GENCODE v50 basic have none. The temporary reader fixes
+it for GTF; GFF3 waits for pyranges1.
 
 ## Stage 1: benchmark harness
 
@@ -104,12 +110,27 @@ the stored coordinate base; `pyranges1.read_parquet` reads a 0-based file correc
 1. **Prototype, not merged.** Read the attribute column separately and align it with the parsed
    rows. For GENCODE, Ensembl, RefSeq and GFF3, report Parquet size with and without it, source
    `.gz` size, and build and export time and memory.
-2. **Decision.** On or off by default, whether GFF3 is included, and whether the column is hidden
+   Also compare ways to keep repeated attributes without the pure-Python parser. This part is done:
+
+   | GENCODE subset, one thread | Read time | Peak memory |
+   |---|---|---|
+   | Current `read_gtf(duplicate_attr=True)` | 15.3-16.8 s | 1,190 MiB |
+   | A: here, in Python. Fast parser, then repair rows with repeats from the raw text | 7.8-8.1 s | 1,285 MiB |
+   | B: in gtfreader. Its compiled parser joins repeats instead of overwriting them | 2.5-3.1 s | 785 MiB |
+
+   With B, a whole `build` takes 2.9-3.5 s instead of 14.9-15.6 s and writes an identical table.
+   A and B match the current reader on this subset and on 200,000 rows each of Ensembl and RefSeq,
+   apart from one RefSeq cell that the `#` problem had already cut short.
+
+   **Decided:** ship A now as temporary code, and propose B to gtfreader. Tests signal when A can be
+   removed; see [RELEASING.md](RELEASING.md#temporary-code).
+2. **Decision.** Raw column on or off by default, whether GFF3 is included, and whether the column is hidden
    from tsv, csv and Python output unless requested.
 3. **Implement.** GTF export writes the raw text if it is present and `--columns` is not used.
    Otherwise it rebuilds the attributes and warns that order and quoting may differ. A build flag
    changes the default.
-4. Draft an issue for pyranges1 about repeated attributes other than `tag`.
+4. Draft upstream issues: repeated attributes other than `tag` in `to_gtf` (pyranges1), option B and
+   the `#` problem ([upstream-fixes.md](upstream-fixes.md)).
 
 **Checks:** every fixture, and the benchmark subset, round-trips byte for byte apart from `#` lines.
 

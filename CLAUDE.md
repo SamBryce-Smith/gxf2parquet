@@ -17,6 +17,7 @@ src/gxf2parquet/
 ├── __init__.py       # Public API exports
 ├── convert.py        # gtf_to_parquet(), gff_to_parquet(), write_gxf_parquet()
 ├── read.py           # read_gxf_parquet(), file metadata, coordinate conversion
+├── _gtf_reader.py    # TEMPORARY faster GTF reader; see docs/RELEASING.md
 ├── query.py          # query_gxf_parquet(): regions/strand/filters on top of read.py
 ├── filters.py        # Region, strand and --filter parsing
 ├── schema.py         # BASE_PRESET, GENCODE_PRESET, ENSEMBL_PRESET, get_preset()
@@ -179,6 +180,7 @@ gr = read_gxf_parquet(
 ## Dependencies
 
 - `pyranges1>=1.5.3` - GTF/GFF3 parsing and writing
+- `gtfreader>=0.3.1` - Attribute parsing; also used by pyranges1
 - `pandas` - DataFrame handling (2.x and 3.x)
 - `pyarrow>=25.0.1` - Parquet read/write. Older versions can hang at exit after a partitioned write (apache/arrow GH-49942)
 
