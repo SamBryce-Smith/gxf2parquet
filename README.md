@@ -183,6 +183,10 @@ Two presets are available for common GTF sources:
 
 ---
 
+## Known limitations
+
+- **GFF3 values containing `#`:** the rest of that row's attributes are lost, because pyranges1 treats `#` as the start of a comment. In the human RefSeq GFF3 this affects 8,448 rows, mostly enhancers and silencers. GENCODE and Ensembl have none, and GTF files are not affected.
+
 ## Coordinate System
 
 By default the package stores GTF-native coordinates (1-based, closed intervals) in the Parquet file.

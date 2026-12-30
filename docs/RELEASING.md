@@ -81,6 +81,38 @@ This lets GitHub Actions upload to PyPI with no API token.
 4. When you're ready to ship, **merge the Release PR**. This tags the release,
    publishes the GitHub Release, and uploads to PyPI automatically.
 
+## Temporary code
+
+`src/gxf2parquet/_gtf_reader.py` works around two problems in gtfreader, the package that
+pyranges1 reads GTF files with. `tests/test_upstream_triggers.py` **fails as soon as an installed
+version no longer has a problem** (pytest reports `XPASS(strict)`). See
+[upstream-fixes.md](upstream-fixes.md) for the problems and proposed fixes.
+
+Before every release, test against the newest versions:
+
+```bash
+uv lock --upgrade-package gtfreader --upgrade-package pyranges1
+uv run pytest
+```
+
+| Trigger | Fixed upstream | What to do |
+|---|---|---|
+| 1 | gtfreader parses repeated attributes in compiled code | If trigger 2 has fired too, delete the temporary reader. Otherwise keep it, and turn its test into a normal one |
+| 2 | gtfreader keeps GTF rows with `#` inside a quoted value | As above, with trigger 1 |
+| 3 | pyranges1 keeps GFF3 rows with `#` inside a value | Raise the `pyranges1` minimum, turn the test into a normal one, and remove the README note |
+
+To delete the temporary reader:
+
+1. In `convert.py`, go back to `pr.read_gtf(str(gtf_path), duplicate_attr=True)`.
+2. Delete `_gtf_reader.py` and its import. In `tests/test_gtf_reader.py`, keep the `#` tests that go
+   through `gtf_to_parquet` and delete the rest.
+3. In `pyproject.toml`, set `gtfreader` to the version with both fixes. Keep it listed, as pyranges1
+   may allow older versions.
+4. Turn the trigger tests into normal tests.
+5. Check that `build` is no slower: `pixi run bench --scenario build` in `benchmarks/`.
+
+**If neither trigger has fired by v0.3.0**, decide again whether to keep this code.
+
 ## Verifying the first release
 
 - After merging the Release PR, watch the **Release** workflow run; the `publish`

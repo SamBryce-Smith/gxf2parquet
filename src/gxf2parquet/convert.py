@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pyranges1 as pr
 
+from ._gtf_reader import read_gtf_keep_repeats
 from .schema import BASE_PRESET, SchemaPreset
 
 #: Metadata key used to record the source annotation format.
@@ -102,7 +103,7 @@ def _apply_preset(df: pd.DataFrame, preset: SchemaPreset) -> None:
 
 
 def _build(
-    read: Callable[[], pr.PyRanges],
+    read: Callable[[], pd.DataFrame],
     parquet_path: str | Path,
     *,
     source_format: str,
@@ -151,7 +152,7 @@ def gtf_to_parquet(
             is recorded in the file, so this package reads both correctly.
     """
     _build(
-        lambda: pr.read_gtf(str(gtf_path), duplicate_attr=True),
+        lambda: read_gtf_keep_repeats(gtf_path),
         parquet_path,
         source_format="gtf",
         preset=preset,
