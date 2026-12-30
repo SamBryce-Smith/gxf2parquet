@@ -1,7 +1,9 @@
-"""Output format detection for GFF/GTF and Parquet formats."""
+"""Output formats: detection from file names, and writing text."""
 
 from __future__ import annotations
 
+import gzip
+import sys
 from pathlib import Path
 
 # The eight core GTF/GFF columns. Always emitted for gtf/gff3 output regardless of
@@ -60,3 +62,14 @@ def detect_output_format(output: Path | None) -> str | None:
         return "parquet"
 
     return None
+
+
+def write_text(content: str, output: Path | None) -> None:
+    """Write text to a file, gzipped if its name ends in ``.gz``, or to stdout."""
+    if output is None:
+        sys.stdout.write(content)
+    elif output.name.lower().endswith(".gz"):
+        with gzip.open(output, "wt", compresslevel=6) as handle:
+            handle.write(content)
+    else:
+        output.write_text(content)

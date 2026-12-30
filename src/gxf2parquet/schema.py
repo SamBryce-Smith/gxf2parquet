@@ -9,14 +9,12 @@ class SchemaPreset:
 
     Attributes:
         categorical_columns: Columns to convert to pandas Categorical dtype.
-        list_columns: Columns that contain multiple values (stored as list<string>).
         int16_columns: Columns to cast to pandas nullable Int16 dtype.
         int32_columns: Columns to cast to pandas nullable Int32 dtype.
         int64_columns: Columns to cast to pandas nullable Int64 dtype.
     """
 
     categorical_columns: list[str] = field(default_factory=list)
-    list_columns: list[str] = field(default_factory=list)
     int16_columns: list[str] = field(default_factory=list)
     int32_columns: list[str] = field(default_factory=list)
     int64_columns: list[str] = field(default_factory=list)
@@ -29,7 +27,6 @@ BASE_PRESET = SchemaPreset(
         "Feature",
         "Strand",
     ],
-    list_columns=[],
 )
 
 GENCODE_PRESET = SchemaPreset(
@@ -47,7 +44,6 @@ GENCODE_PRESET = SchemaPreset(
         "level",  # annotation confidence: "1", "2", "3"
         "transcript_support_level",  # TSL: "1"–"5", "NA"
     ],
-    list_columns=["tag", "ont"],
     int16_columns=[
         # exon_number is an ordinal integer (max ~363 in human GENCODE); nullable
         # because gene/transcript rows carry no exon_number value.
@@ -71,7 +67,6 @@ ENSEMBL_PRESET = SchemaPreset(
         "transcript_source",  # same small vocabulary
         "transcript_support_level",  # TSL: "1"–"5", "NA"
     ],
-    list_columns=["tag"],
     int16_columns=[
         # Integer-valued string fields; nullable because only some feature rows carry them.
         "exon_number",

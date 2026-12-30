@@ -15,33 +15,37 @@ This is a GTF to Parquet conversion utility for genomics workflows. It converts 
 ```
 src/gxf2parquet/
 ├── __init__.py       # Public API exports
-├── convert.py:13     # gtf_to_parquet() function
-├── read.py:10        # read_gxf_parquet() function
-├── schema.py:19-41   # GENCODE_PRESET, ENSEMBL_PRESET, get_preset()
+├── convert.py        # gtf_to_parquet(), gff_to_parquet(), write_gxf_parquet()
+├── read.py           # read_gxf_parquet(), file metadata, coordinate conversion
+├── query.py          # query_gxf_parquet(): regions/strand/filters on top of read.py
+├── filters.py        # Region, strand and --filter parsing
+├── schema.py         # BASE_PRESET, GENCODE_PRESET, ENSEMBL_PRESET, get_preset()
+├── write.py          # Output format detection, core columns, text output
 └── cli.py            # CLI entry point: gxf2parquet
 
-tests/test_convert.py # 6 test classes, multiple test methods
+tests/                # pytest suite
 benchmarks/           # GNU time harness (pixi), see benchmarks/README.md
 ```
 
 ## API Reference
 
-### `gtf_to_parquet()` (src/gxf2parquet/convert.py:13)
+### `gtf_to_parquet()` / `gff_to_parquet()` (src/gxf2parquet/convert.py)
 
 ```python
 def gtf_to_parquet(
     gtf_path: str | Path,
     parquet_path: str | Path,
     *,
-    preset: SchemaPreset | None = None,      # Defaults to GENCODE_PRESET
+    preset: SchemaPreset = BASE_PRESET,       # The CLI defaults to gencode instead
     partition_cols: list[str] | None = None,  # e.g., ["Chromosome", "Feature"]
     compression: str = "zstd",                # Options: "zstd", "snappy", "gzip", "none"
+    zero_based: bool = False,                 # True: 0-based, for pr.read_parquet
 ) -> None
 ```
 
 Converts a GTF file to Parquet format with optional partitioning.
 
-### `read_gxf_parquet()` (src/gxf2parquet/read.py:10)
+### `read_gxf_parquet()` (src/gxf2parquet/read.py)
 
 ```python
 def read_gxf_parquet(
@@ -53,7 +57,7 @@ def read_gxf_parquet(
 ) -> pr.PyRanges | pd.DataFrame
 ```
 
-Reads a GTF Parquet file as a PyRanges object or pandas DataFrame. When `as_pyranges=True` (default), coordinates are converted to 0-based. When `as_pyranges=False`, coordinates remain 1-based as stored.
+Reads a GTF Parquet file as a PyRanges object or pandas DataFrame. PyRanges are always 0-based; DataFrames and `Start` filter values are always 1-based, whichever base the file uses.
 
 ## Build & Development Commands
 
@@ -86,16 +90,16 @@ uv run prek run --all-files
 
 ## Schema Presets
 
-### GENCODE_PRESET (src/gxf2parquet/schema.py:19)
+### GENCODE_PRESET
 
-**Categorical columns:** Chromosome, Source, Feature, Strand, gene_type, transcript_type
-**List columns:** tag, ont
+**Categorical columns:** Chromosome, Source, Feature, Strand, Score, Frame, gene_type, transcript_type, level, transcript_support_level
+**Integer columns:** exon_number
 **Use for:** GENCODE annotation files
 
-### ENSEMBL_PRESET (src/gxf2parquet/schema.py:31)
+### ENSEMBL_PRESET
 
-**Categorical columns:** Chromosome, Source, Feature, Strand, gene_biotype, transcript_biotype
-**List columns:** tag
+**Categorical columns:** Chromosome, Source, Feature, Strand, Score, Frame, gene_biotype, transcript_biotype, gene_source, transcript_source, transcript_support_level
+**Integer columns:** exon_number, gene_version, transcript_version, exon_version
 **Use for:** Ensembl annotation files
 
 ### Usage in code
@@ -113,7 +117,7 @@ gtf_to_parquet("file.gtf", "file.parquet", preset=preset)
 
 ## Coordinate System
 
-The package stores GTF-native coordinates (1-based, closed intervals) in the Parquet file.
+The package stores GTF-native coordinates (1-based, closed intervals) in the Parquet file by default. `zero_based=True` / `--zero-based` stores 0-based coordinates instead. The base is recorded in the file metadata (`gxf2parquet.coordinate_base`); files without the key are 1-based.
 
 ```python
 # Stored in Parquet: GTF-native 1-based coordinates
@@ -122,18 +126,18 @@ The package stores GTF-native coordinates (1-based, closed intervals) in the Par
 # Reading as PyRanges (default, as_pyranges=True)
 gr = read_gxf_parquet("file.parquet")
 gr.Start  # 1000 (converted to 0-based)
-gr.End    # 2000 (unchanged, half-open end)
+gr.End  # 2000 (unchanged, half-open end)
 
 # Reading as DataFrame (as_pyranges=False)
 df = read_gxf_parquet("file.parquet", as_pyranges=False)
 df["Start"]  # 1001 (1-based, as stored)
-df["End"]    # 2000 (1-based, as stored)
+df["End"]  # 2000 (1-based, as stored)
 ```
 
 **Key conversion (pyranges to GTF):**
 ```python
 parquet_start = pyranges_start + 1  # pyranges is 0-based
-parquet_end = pyranges_end          # already correct (half-open end equals closed end)
+parquet_end = pyranges_end  # already correct (half-open end equals closed end)
 ```
 
 ## Common Query Patterns
@@ -144,13 +148,13 @@ from gxf2parquet import read_gxf_parquet
 # Filter by chromosome and feature type (predicate pushdown)
 gr = read_gxf_parquet(
     "annotations.parquet",
-    filters=[("Chromosome", "==", "chr1"), ("Feature", "==", "gene")]
+    filters=[("Chromosome", "==", "chr1"), ("Feature", "==", "gene")],
 )
 
 # Load only specific columns
 gr = read_gxf_parquet(
     "annotations.parquet",
-    columns=["Chromosome", "Start", "End", "gene_name", "gene_type"]
+    columns=["Chromosome", "Start", "End", "gene_name", "gene_type"],
 )
 
 # Get raw DataFrame for non-interval analysis
@@ -160,22 +164,23 @@ df = read_gxf_parquet("annotations.parquet", as_pyranges=False)
 gr = read_gxf_parquet(
     "annotations.parquet",
     columns=["Chromosome", "Start", "End", "gene_name"],
-    filters=[("Chromosome", "in", ["chr1", "chr2"]), ("Feature", "==", "exon")]
+    filters=[("Chromosome", "in", ["chr1", "chr2"]), ("Feature", "==", "exon")],
 )
 ```
 
 ## Key Design Decisions
 
-- **Partitioning**: Default partitioning by `Chromosome` and `Feature` for common query patterns
+- **Partitioning**: Off by default; `Chromosome` and `Feature` suit common query patterns
 - **Coordinates**: Store GTF-native coordinates (1-based, closed intervals), not pyranges coordinates (0-based, half-open)
 - **Categoricals**: Columns like Chromosome, Source, Feature, Strand, gene_type, transcript_type are stored as categoricals
-- **Multi-value attributes**: Columns like `tag` and `ont` are stored as `list<string>`
+- **Multi-value attributes**: Repeated attributes such as `tag` and `ont` are stored as one comma-joined string, so equality filters do not match a single tag
+- **Threads**: The CLI calls `pr.set_num_threads` (default 1), which sizes pyarrow's pools for the whole process. Library functions never change it
 
 ## Dependencies
 
-- `pyranges1>=1.2.0` - GTF parsing
-- `pandas<3.0.0` - DataFrame handling
-- `pyarrow>=14.0.0` - Parquet read/write
+- `pyranges1>=1.5.3` - GTF/GFF3 parsing and writing
+- `pandas` - DataFrame handling (2.x and 3.x)
+- `pyarrow>=25.0.1` - Parquet read/write. Older versions can hang at exit after a partitioned write (apache/arrow GH-49942)
 
 ## pyranges1 vs pyranges & accessing pyranges1 documentation
 
@@ -186,6 +191,7 @@ gr = read_gxf_parquet(
 Get a primer prompt for pyranges1 tasks:
 ```python
 import pyranges1 as pr
+
 pr.assistant.prompt()
 ```
 

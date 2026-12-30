@@ -6,7 +6,34 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pyranges1 as pr
 
-from .convert import METADATA_SOURCE_FORMAT
+from .convert import METADATA_COORDINATE_BASE, METADATA_SOURCE_FORMAT
+
+
+def _read_file_metadata(parquet_path: str | Path) -> dict[bytes, bytes]:
+    """Read the schema metadata of a Parquet file or partitioned dataset."""
+    return pq.ParquetDataset(str(parquet_path)).schema.metadata or {}
+
+
+def is_zero_based(parquet_path: str | Path) -> bool:
+    """Whether ``Start`` is stored 0-based. Files without the metadata are 1-based."""
+    return _read_file_metadata(parquet_path).get(METADATA_COORDINATE_BASE) == b"0"
+
+
+def _shift_start_filters(filters: list) -> list:
+    """Translate 1-based ``Start`` filter values for a file stored 0-based."""
+    shifted = []
+    for item in filters:
+        if isinstance(item, list):
+            shifted.append(_shift_start_filters(item))
+            continue
+        column, operator, value = item
+        if column == "Start":
+            if isinstance(value, (list, tuple, set)):
+                value = [v - 1 for v in value]
+            else:
+                value = value - 1
+        shifted.append((column, operator, value))
+    return shifted
 
 
 def read_source_format(parquet_path: str | Path) -> str | None:
@@ -22,11 +49,8 @@ def read_source_format(parquet_path: str | Path) -> str | None:
     Returns:
         Source format string, or ``None`` if metadata key is not present.
     """
-    meta = pq.read_metadata(str(parquet_path))
-    raw = meta.metadata.get(METADATA_SOURCE_FORMAT)
-    if raw is None:
-        return None
-    return raw.decode() if isinstance(raw, bytes) else raw
+    raw = _read_file_metadata(parquet_path).get(METADATA_SOURCE_FORMAT)
+    return None if raw is None else raw.decode()
 
 
 def read_gxf_parquet(
@@ -43,7 +67,8 @@ def read_gxf_parquet(
         columns: List of columns to read. If None, reads all columns.
         filters: Row group filters for predicate pushdown.
             Can be a list of tuples like [("Chromosome", "==", "chr1")]
-            or a list of lists for OR conditions.
+            or a list of lists for OR conditions. ``Start`` values are always
+            1-based, however the file stores them.
         as_pyranges: If True (default), returns a PyRanges object with 0-based coordinates.
             If False, returns a pandas DataFrame with 1-based coordinates.
 
@@ -66,17 +91,15 @@ def read_gxf_parquet(
             filters=[("Chromosome", "==", "chr1"), ("Feature", "==", "gene")]
         )
     """
-    table = pq.read_table(
-        str(parquet_path),
-        columns=columns,
-        filters=filters,
-    )
-    df = table.to_pandas()
+    zero_based = is_zero_based(parquet_path)
+    if filters and zero_based:
+        filters = _shift_start_filters(filters)
 
-    if as_pyranges:
-        # Convert from 1-based GTF coordinates (stored in Parquet) to 0-based PyRanges coordinates
-        # GTF/GFF are 1-based, but PyRanges uses 0-based coordinates internally
-        df.loc[:, "Start"] = df.Start - 1
-        return pr.PyRanges(df)
+    df = pq.read_table(str(parquet_path), columns=columns, filters=filters).to_pandas()
 
-    return df
+    # Stored base -> requested base: PyRanges are 0-based, DataFrames 1-based.
+    shift = int(zero_based) - int(as_pyranges)
+    if shift and "Start" in df.columns:
+        df["Start"] = df["Start"] + shift
+
+    return pr.PyRanges(df) if as_pyranges else df
