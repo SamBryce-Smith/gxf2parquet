@@ -1,0 +1,21 @@
+# System tools for the benchmarks only. gxf2parquet and its Python dependencies come
+# from the repository's uv.lock, so each commit is timed with the versions it declares.
+[workspace]
+name = "gxf2parquet-benchmarks"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64"]
+
+[dependencies]
+coreutils = "*"
+curl = "*"
+gawk = "*"
+gzip = "*"
+htslib = "*"
+time = "*"
+util-linux = "*"
+uv = "*"
+
+[tasks]
+sync = { cmd = "uv sync --quiet --locked", cwd = ".." }
+fetch = { cmd = "uv run --no-sync python benchmarks/fetch_data.py", cwd = "..", depends-on = ["sync"] }
+bench = { cmd = "uv run --no-sync python benchmarks/bench.py", cwd = "..", depends-on = ["sync"] }
