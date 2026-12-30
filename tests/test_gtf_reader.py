@@ -56,7 +56,7 @@ def assert_same_as_pyranges(path: Path) -> None:
     actual = read_gtf_keep_repeats(path)
     # Missing values may be None or NaN with pandas 2.
     for df in (expected, actual):
-        for column in df.select_dtypes("object").columns:
+        for column in [c for c in df if df[c].dtype.kind == "O"]:
             df[column] = df[column].where(df[column].notna(), "<missing>")
     pd.testing.assert_frame_equal(actual, expected)
 
